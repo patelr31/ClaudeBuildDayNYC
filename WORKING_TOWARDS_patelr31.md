@@ -56,10 +56,12 @@ Meg's fork ([built-by-meg/ClaudeBuildDayNYC](https://github.com/built-by-meg/Cla
 ## Log
 - **2026-12-12** Map view built (competitors and customer hubs). Location panel and rental search built. Test: "bakery in Astoria" returned 7 real listings with asking rents ($3,800 to $12,000 per month), each linked to its source.
   - Known weakness: some sources are Facebook or Instagram posts, which are less reliable than broker sites. Next: prefer broker and listing sites, and show the source type.
-  - Code lives on local branch `map-view`; not pushed to the fork yet.
+  - Code is now on the fork: branch `three-paths` has everything; `map-view` has just the map.
 
 - **2026-12-12** Three paths and actionable checklist built (branch `three-paths`, local). Tested: bakery in Astoria gave 14 checklist steps with dependencies; the walkthrough for the NYS sales tax step read the official DTF-17 instructions; the rules guide returned without errors. Not yet checked in a browser by a person.
 - **2026-12-12** Made a local copy of Meg's fork to read it. Nothing of hers has been merged yet.
+
+- **2026-12-12** Pushed `three-paths` and `map-view` to this fork. `INTEGRATION.md` on that branch lists each endpoint and the page function that goes with it, so features can be moved into the main UI one at a time. Also added a free-help card (8 programs for a bakery in Astoria) and the map now shows on the Get started tab.
 
 ## Open questions
 - "Available positions": I'm reading this as **job openings in the area** (hiring and staffing). If we mean something else, change this doc.
