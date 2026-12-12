@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>NYC Business Launchpad</title>
 <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
   :root { --ink:#111; --muted:#666; --accent:#f5a623; --bg:#fafaf7; --card:#fff; --line:#e6e3da; }
   * { box-sizing: border-box; }
@@ -30,6 +32,30 @@
   aside ol { padding-left:20px; font-size:13px; }
   aside li { margin-bottom:8px; word-break:break-word; }
   aside a { color:#0a58ca; }
+  #mapcard { grid-column:1 / -1; display:none; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px 24px; }
+  #mapcard h2 { margin:0 0 6px; border-bottom:2px solid var(--accent); padding-bottom:4px; }
+  #mapsummary { margin:10px 0; }
+  #mapstatus { color:var(--muted); font-style:italic; font-size:14px; min-height:18px; }
+  #mapbody { display:grid; grid-template-columns: 1fr 320px; gap:16px; }
+  #map { height:440px; border-radius:10px; border:1px solid var(--line); }
+  #places { max-height:440px; overflow:auto; font-size:14px; margin:0; padding:0; list-style:none; }
+  #places li { padding:8px 6px; border-bottom:1px solid var(--line); cursor:pointer; }
+  #places li:hover { background:#faf6ea; }
+  #places small { color:var(--muted); display:block; }
+  .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px; }
+  .legend { font-size:13px; color:var(--muted); margin:6px 0; }
+  #locpanel { display:none; margin-top:16px; border-top:2px solid var(--accent); padding-top:14px; }
+  #locpanel h3 { margin:0; }
+  #locpanel .addr { color:var(--muted); font-size:14px; margin-bottom:8px; }
+  .tabs { display:flex; gap:6px; margin:10px 0; }
+  .tabs button { padding:8px 14px; font-size:14px; background:#eee; }
+  .tabs button.on { background:var(--accent); }
+  .tabs button:disabled { opacity:.45; cursor:not-allowed; }
+  #findspace { padding:10px 16px; font-size:15px; }
+  .listing { border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin:8px 0; font-size:14px; }
+  .listing b a { color:#0a58ca; }
+  .listing small { display:block; color:var(--muted); }
+  @media (max-width: 800px) { #mapbody { grid-template-columns:1fr; } }
   @media (max-width: 800px) { main { grid-template-columns:1fr; } }
 </style>
 </head>
@@ -49,6 +75,27 @@
     <a>open a nail salon in Washington Heights</a>
   </div>
   <div id="status"></div>
+  <section id="mapcard">
+    <h2>Local market &amp; customer map</h2>
+    <div id="mapstatus"></div>
+    <div id="mapsummary"></div>
+    <div class="legend"><span class="dot" style="background:#d93025"></span>Competitors
+      <span class="dot" style="background:#188038;margin-left:12px"></span>Where your customers are
+      <span class="dot" style="background:#f5a623;border:2px solid #111;margin-left:12px"></span>Your area</div>
+    <div id="mapbody"><div id="map"></div><ul id="places"></ul></div>
+    <div id="locpanel">
+      <h3 id="locname"></h3><div class="addr" id="locaddr"></div>
+      <div class="tabs">
+        <button class="on">Space for rent</button>
+        <button disabled title="Coming soon">People &amp; hiring</button>
+        <button disabled title="Coming soon">How to apply</button>
+      </div>
+      <button id="findspace">Find space to rent near here</button>
+      <div id="spacestatus" class="legend"></div>
+      <div id="spacesummary"></div>
+      <div id="listings"></div>
+    </div>
+  </section>
   <div id="plan"></div>
   <aside id="sources"></aside>
 </main>
@@ -56,11 +103,106 @@
 const $ = (id) => document.getElementById(id);
 document.querySelectorAll(".examples a").forEach(a => a.onclick = () => { $("idea").value = a.textContent; $("f").requestSubmit(); });
 
+const esc = (t) => String(t ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const safeUrl = (u) => /^https?:\/\//i.test(u || "") ? u : "";
+const COLORS = { competitor: "#d93025", customer_hub: "#188038" };
+let map, layer, markers, mapArea = "", currentPlace = null;
+
+function openLocation(p) {
+  currentPlace = p;
+  $("locpanel").style.display = "block";
+  $("locname").textContent = p.name; $("locaddr").textContent = p.address || mapArea;
+  $("spacestatus").textContent = ""; $("spacesummary").innerHTML = ""; $("listings").innerHTML = "";
+  $("locpanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+async function findSpace() {
+  if (!currentPlace) return;
+  $("findspace").disabled = true; $("listings").innerHTML = ""; $("spacesummary").innerHTML = "";
+  try {
+    const res = await fetch("/api/space", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ idea: $("idea").value.trim(), name: currentPlace.name, address: currentPlace.address || "", neighborhood: mapArea }) });
+    const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = "", srcs = [];
+    while (true) {
+      const { value, done } = await reader.read(); if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i); buf = buf.slice(i + 1);
+        if (!line.trim()) continue;
+        const ev = JSON.parse(line);
+        if (ev.type === "status") $("spacestatus").textContent = ev.message;
+        if (ev.type === "space_summary") {
+          srcs = ev.sources;
+          $("spacesummary").innerHTML = esc(ev.text).replace(/\[(\d+)\]/g, (m, n) => srcs[n-1] ? `<sup><a href="${esc(safeUrl(srcs[n-1].url))}" target="_blank" rel="noopener">[${n}]</a></sup>` : m);
+        }
+        if (ev.type === "listing") {
+          const d = document.createElement("div"); d.className = "listing";
+          const t = safeUrl(ev.url) ? `<a href="${esc(safeUrl(ev.url))}" target="_blank" rel="noopener">${esc(ev.title)}</a>` : esc(ev.title);
+          d.innerHTML = `<b>${t}</b><small>${[ev.address, ev.price, ev.size].filter(Boolean).map(esc).join(" · ")}</small>${esc(ev.note)}`;
+          $("listings").appendChild(d);
+        }
+        if (ev.type === "done") $("spacestatus").textContent = ev.listings ? `${ev.listings} listings found. Always confirm price and availability with the listing.` : "No specific listings found. Check the sources linked above.";
+      }
+    }
+  } catch (err) { $("spacestatus").textContent = "Error: " + err; }
+  $("findspace").disabled = false;
+}
+$("findspace").onclick = findSpace;
+
+async function runMap(idea) {
+  $("mapcard").style.display = "block";
+  $("mapstatus").textContent = "Starting..."; $("mapsummary").innerHTML = ""; $("places").innerHTML = "";
+  markers = []; $("locpanel").style.display = "none"; currentPlace = null;
+  try {
+    const res = await fetch("/api/map", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idea }) });
+    const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = "", srcs = [];
+    while (true) {
+      const { value, done } = await reader.read(); if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i); buf = buf.slice(i + 1);
+        if (!line.trim()) continue;
+        const ev = JSON.parse(line);
+        if (ev.type === "status") $("mapstatus").textContent = ev.message;
+        if (ev.type === "error") $("mapstatus").textContent = ev.message;
+        if (ev.type === "center") {
+          if (!map) { map = L.map("map"); L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }).addTo(map); }
+          if (layer) layer.remove();
+          layer = L.layerGroup().addTo(map);
+          map.setView([ev.lat, ev.lon], 14); map.invalidateSize();
+          mapArea = ev.label;
+          L.circleMarker([ev.lat, ev.lon], { radius: 9, color: "#111", weight: 2, fillColor: "#f5a623", fillOpacity: 1 }).addTo(layer)
+            .bindPopup("<b>" + esc(ev.label) + "</b>").on("click", () => openLocation({ name: ev.label, address: "" }));
+        }
+        if (ev.type === "summary") {
+          srcs = ev.sources;
+          $("mapsummary").innerHTML = esc(ev.text).replace(/\[(\d+)\]/g, (m, n) => srcs[n-1] ? `<sup><a href="${esc(safeUrl(srcs[n-1].url))}" target="_blank" rel="noopener">[${n}]</a></sup>` : m);
+        }
+        if (ev.type === "place") {
+          const link = safeUrl(ev.url) ? `<br><a href="${esc(safeUrl(ev.url))}" target="_blank" rel="noopener">source</a>` : "";
+          const m = L.circleMarker([ev.lat, ev.lon], { radius: 8, color: "#fff", weight: 2, fillColor: COLORS[ev.category], fillOpacity: .95 })
+            .addTo(layer).bindPopup(`<b>${esc(ev.name)}</b><br>${esc(ev.address)}<br>${esc(ev.why)}${link}`);
+          m.on("click", () => openLocation({ name: ev.name, address: ev.address }));
+          markers.push(m);
+          const li = document.createElement("li");
+          li.innerHTML = `<span class="dot" style="background:${COLORS[ev.category]}"></span><b>${esc(ev.name)}</b><small>${esc(ev.why)}</small>`;
+          li.onclick = () => { map.setView([ev.lat, ev.lon], 16); m.openPopup(); openLocation({ name: ev.name, address: ev.address }); };
+          $("places").appendChild(li);
+        }
+        if (ev.type === "done") $("mapstatus").textContent = ev.placed ? `${ev.placed} places mapped. Click a marker or a list item.` : ($("mapstatus").textContent || "");
+      }
+    }
+  } catch (err) { $("mapstatus").textContent = "Map error: " + err; }
+}
+
 $("f").onsubmit = async (e) => {
   e.preventDefault();
   const idea = $("idea").value.trim();
   if (!idea) return;
   $("go").disabled = true; $("plan").innerHTML = ""; $("sources").innerHTML = "";
+  runMap(idea);
   let md = ""; let srcs = [];
   try {
     const res = await fetch("/api/plan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idea }) });
