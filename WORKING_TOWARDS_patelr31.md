@@ -63,6 +63,8 @@ Meg's fork ([built-by-meg/ClaudeBuildDayNYC](https://github.com/built-by-meg/Cla
 
 - **2026-12-12** Pushed `three-paths` and `map-view` to this fork. `INTEGRATION.md` on that branch lists each endpoint and the page function that goes with it, so features can be moved into the main UI one at a time. Also added a free-help card (8 programs for a bakery in Astoria) and the map now shows on the Get started tab.
 
+- **2026-12-12** Map now finds spaces for rent on its own for the chosen area and shows them as blue pins (the address is geocoded), next to competitors and customer hubs. In a bakery-in-Astoria test, 8 listings came back and 5 had a located address; the rest show in the list only. Sai (`sainageshgowrabalaji`) is a collaborator on this fork.
+
 ## Open questions
 - "Available positions": I'm reading this as **job openings in the area** (hiring and staffing). If we mean something else, change this doc.
 - Rental listing sites often forbid scraping. Plan: search and cite with Tavily, link out to the listing, never copy listing content wholesale.
