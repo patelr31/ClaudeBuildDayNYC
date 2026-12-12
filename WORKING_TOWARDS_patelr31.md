@@ -69,6 +69,8 @@ Meg's fork ([built-by-meg/ClaudeBuildDayNYC](https://github.com/built-by-meg/Cla
 
 - **2026-12-12** Added "How do I get this space?" on every listing: who to contact (only what the listing page shows, plus ways to find the owner or broker), questions to ask, a message to send, and lease advice including NYC's free Commercial Lease Assistance. Added API rate limiting so the app can go public. Test: a bakery listing in Astoria returned a full plan; it correctly said the listing page had no contact details.
 
+- **2026-12-12** **Live:** https://nyc-business-launchpad.vercel.app (Vercel, built from branch `three-paths`). Rate limited: 20 calls an hour and 60 a day per visitor, 300 a day across everyone. Live test: a food-truck checklist in Bushwick returned 13 steps in 32 seconds. Limits are counted in memory per server instance, so they are approximate; spend limits should also be set in the Anthropic and Tavily dashboards. Redeploy after changes with `vercel deploy --prod` from the repo.
+
 ## Open questions
 - "Available positions": I'm reading this as **job openings in the area** (hiring and staffing). If we mean something else, change this doc.
 - Rental listing sites often forbid scraping. Plan: search and cite with Tavily, link out to the listing, never copy listing content wholesale.
