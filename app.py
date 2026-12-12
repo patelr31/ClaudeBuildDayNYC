@@ -49,14 +49,17 @@ app.mount("/static", StaticFiles(directory="static"), name="static")
 
 class PlanRequest(BaseModel):
     idea: str  # e.g. "open a bakery in Astoria, Queens"
+    path: str = "rules"  # which guide to write; the launch checklist has its own endpoint
 
 
 def _event(kind: str, **data) -> str:
     return json.dumps({"type": kind, **data}) + "\n"
 
 
-def _search(query: str, official: bool, max_results: int = 5) -> list[dict]:
+def _search(query: str, official: bool, max_results: int = 5, time_range: str | None = None) -> list[dict]:
     kwargs = dict(query=query, search_depth="advanced", max_results=max_results)
+    if time_range:
+        kwargs["time_range"] = time_range
     if official:
         kwargs["include_domains"] = OFFICIAL_DOMAINS
     try:
@@ -77,42 +80,35 @@ def _extract(urls: list[str]) -> dict[str, str]:
         return {}
 
 
-SYSTEM_PROMPT = """You are NYC Business Launchpad, an expert guide to opening a small business in New York City.
-You receive a founder's idea plus fresh research gathered moments ago from official NYC/NYS sources and the web.
+RULES_PROMPT = """You are NYC Business Launchpad. A founder wants to know which rules apply to their business and what
+has changed lately. You get research from official NYC/NYS sources and recent news.
 
-Write a practical launch plan in Markdown with these sections:
-## Snapshot
-2-3 sentences: what this business needs in NYC and the biggest gotchas.
-## Launch checklist
-A numbered list in the order the founder should do things. For each step give: **the step**, the agency
-(e.g. DOHMH, DCWP, DOB, FDNY, NYS DTF, SLA), estimated fee and time if the sources say so, and a citation
-like [3] that refers to the numbered sources. Include business formation, EIN, NYS sales tax Certificate of
-Authority, the industry-specific permits/licenses/inspections, signage/build-out (DOB) if relevant, and insurance.
-## Inspections & first-year compliance
-Bullets of recurring obligations and inspections, with citations.
-## Local market snapshot
-What the research says about the neighborhood and nearby competitors (name a few if found), with citations.
-## Free help
-NYC SBS / NYC Business Solutions / other free resources, with citations.
-## Estimated timeline & startup fees
-A short table.
+Write in Markdown, plain language, with these sections:
+## What applies to you
+A table: rule or license | agency | what it requires | fee or renewal if the sources say | citation like [3].
+## What changed in the last 12 months
+Bullets, newest first. Each: the date if the source gives one, what changed, who it affects, what the founder should do, citation.
+If the sources show no recent change, say so plainly.
+## Coming up
+Deadlines, proposed rules and public-comment periods to watch, with citations.
+## Common violations
+Violations and fines the sources mention for this kind of business, with citations.
 
-Rules: only cite facts that appear in the sources; if a fee or timeline is not in the sources, say "verify with agency"
-instead of guessing. Be concise and skimmable. End with one line reminding the founder to confirm with the agency."""
+Rules: only state facts that appear in the sources; otherwise say "verify with agency". Never invent dates, fees or fines.
+Guidance, not legal advice. End with one line telling the founder to confirm with the agency."""
 
 
-async def plan_stream(idea: str) -> AsyncIterator[str]:
+async def plan_stream(idea: str, path: str = "rules") -> AsyncIterator[str]:
     yield _event("status", message="Searching official NYC sources with Tavily...")
 
     queries = [
-        (f"NYC permits and licenses required to {idea}", True),
-        (f"NYC Department of Health DCWP inspection requirements {idea}", True),
-        (f"New York State sales tax certificate of authority register new business NYC", True),
-        (f"NYC Small Business Services free help starting a business {idea}", True),
-        (f"{idea} neighborhood competitors market 2026", False),
+        (f"NYC rules licenses and inspections that apply to {idea}", True),
+        (f"NYC new rules changes 2026 small business {idea}", True),
+        (f"New York State and NYC new law small business owners compliance deadline {idea}", False),
+        (f"NYC common violations fines {idea}", True),
     ]
     results_lists = await asyncio.gather(
-        *[asyncio.to_thread(_search, q, official) for q, official in queries]
+        *[asyncio.to_thread(_search, q, official, 5, "year" if i < 3 else None) for i, (q, official) in enumerate(queries)]
     )
 
     # De-duplicate sources, keep order.
@@ -138,7 +134,7 @@ async def plan_stream(idea: str) -> AsyncIterator[str]:
         "sources",
         sources=[{"n": i + 1, "title": s["title"], "url": s["url"]} for i, s in enumerate(sources)],
     )
-    yield _event("status", message="Claude is writing your launch plan...")
+    yield _event("status", message="Claude is writing your rules guide...")
 
     research = "\n\n".join(
         f"[{i + 1}] {s['title']}\nURL: {s['url']}\n{s['content']}" for i, s in enumerate(sources)
@@ -155,7 +151,7 @@ async def plan_stream(idea: str) -> AsyncIterator[str]:
                 model=MODEL,
                 max_tokens=16000,
                 output_config={"effort": "low"},  # fast enough for a live demo
-                system=SYSTEM_PROMPT,
+                system=RULES_PROMPT,
                 messages=[{"role": "user", "content": user_msg}],
             ) as stream:
                 for text in stream.text_stream:
@@ -182,7 +178,7 @@ async def plan_stream(idea: str) -> AsyncIterator[str]:
 
 @app.post("/api/plan")
 async def plan(req: PlanRequest):
-    return StreamingResponse(plan_stream(req.idea.strip()[:300]), media_type="application/x-ndjson")
+    return StreamingResponse(plan_stream(req.idea.strip()[:300], req.path), media_type="application/x-ndjson")
 
 
 # ---------------------------------------------------------------------------
@@ -392,6 +388,198 @@ async def space(req: SpaceRequest):
         req.idea[:300], req.name[:200], req.address[:200], req.neighborhood[:100],
     )
     return StreamingResponse(space_stream(req), media_type="application/x-ndjson")
+
+
+# ---------------------------------------------------------------------------
+# Actionable launch checklist + per-step walkthrough
+# ---------------------------------------------------------------------------
+
+CHECKLIST_PROMPT = """You are NYC Business Launchpad. Turn the research into an ACTIONABLE launch checklist: every step must
+tell the founder what to do first, not just what exists.
+
+Output JSON Lines: exactly one JSON object per line, no prose, no code fences, 8 to 14 steps in the order to do them.
+Each object has these keys:
+{"title": "imperative step, e.g. Register for NYS sales tax",
+ "agency": "agency name",
+ "fee": "from the sources, else verify with agency",
+ "time": "from the sources, else verify with agency",
+ "action": "one or two sentences: the first concrete thing to do",
+ "prepare": ["documents or info to have ready", "..."],
+ "apply_url": "official page or form URL copied from the sources where the founder does this, else empty string",
+ "depends_on": [1-based numbers of earlier steps that must be finished first, or empty],
+ "source_n": <number of the source this step relies on>}
+
+Cover business formation, EIN, NYS sales tax Certificate of Authority, the permits, licenses and inspections for this
+specific business, DOB signage or build-out if relevant, and insurance. Only use facts and URLs from the sources."""
+
+STEP_HELP_PROMPT = """You are NYC Business Launchpad coaching a first-time founder through ONE step of opening a business.
+You get the step, and text from the official page where they do it (may be empty).
+
+Write short, concrete Markdown with these sections:
+## Before you start
+What to gather: documents, numbers, logins.
+## Do it
+Numbered steps on the website or at the office. Use the page text for exact names of forms, buttons and fees.
+## Mistakes to avoid
+Two or three, only if the sources support them.
+## Ready to paste
+A short draft the founder can paste or say: for example a business description for the form, or a script for a call
+to the agency. Skip this section if it does not apply.
+## After you finish
+What they receive and what step comes next.
+
+Rules: only state fees, times and form names that appear in the step or the page text; otherwise say "check the page".
+Do not claim to submit anything for them."""
+
+
+class ChecklistRequest(BaseModel):
+    idea: str
+
+
+class StepHelpRequest(BaseModel):
+    idea: str
+    title: str
+    agency: str = ""
+    action: str = ""
+    apply_url: str = ""
+    prepare: list[str] = []
+
+
+async def checklist_stream(idea: str) -> AsyncIterator[str]:
+    yield _event("status", message="Searching official NYC sources with Tavily...")
+    queries = [
+        (f"NYC permits and licenses required to {idea}", True),
+        (f"NYC Department of Health DCWP inspection requirements {idea}", True),
+        ("New York State sales tax certificate of authority register new business NYC", True),
+        (f"how to apply register {idea} NYC business portal official form", True),
+        (f"NYC business formation EIN insurance requirements {idea}", False),
+    ]
+    results_lists = await asyncio.gather(*[asyncio.to_thread(_search, q, o) for q, o in queries])
+    sources, seen = [], set()
+    for results in results_lists:
+        for r in results:
+            if r["url"] not in seen:
+                seen.add(r["url"])
+                sources.append({"title": r.get("title", r["url"]), "url": r["url"], "content": r.get("content", "")})
+    sources = sources[:16]
+
+    yield _event("status", message=f"Found {len(sources)} sources. Reading the top official pages...")
+    official = [s["url"] for s in sources if any(d in s["url"] for d in OFFICIAL_DOMAINS)][:4]
+    extracted = await asyncio.to_thread(_extract, official)
+    for s in sources:
+        if extracted.get(s["url"]):
+            s["content"] = extracted[s["url"]][:5000]
+    yield _event("sources", sources=[{"n": i + 1, "title": s["title"], "url": s["url"]} for i, s in enumerate(sources)])
+    yield _event("status", message="Claude is building your checklist...")
+
+    research = "\n\n".join(f"[{i + 1}] {s['title']}\nURL: {s['url']}\n{s['content']}" for i, s in enumerate(sources))
+    user_msg = f"Founder's idea: {idea}\n\n<research>\n{research}\n</research>"
+    urls = {s["url"] for s in sources}
+
+    queue: asyncio.Queue = asyncio.Queue()
+    loop = asyncio.get_running_loop()
+
+    def emit(line: str):
+        line = line.strip()
+        if not line.startswith("{"):
+            return
+        try:
+            loop.call_soon_threadsafe(queue.put_nowait, ("step", json.loads(line)))
+        except json.JSONDecodeError:
+            pass
+
+    def run_claude():
+        try:
+            buf = ""
+            with claude.messages.stream(
+                model=MODEL, max_tokens=8000, output_config={"effort": "low"}, system=CHECKLIST_PROMPT,
+                messages=[{"role": "user", "content": user_msg}],
+            ) as stream:
+                for text in stream.text_stream:
+                    buf += text
+                    while "\n" in buf:
+                        line, buf = buf.split("\n", 1)
+                        emit(line)
+            emit(buf)
+        except Exception as e:
+            loop.call_soon_threadsafe(queue.put_nowait, ("error", f"Claude error: {e}"))
+        finally:
+            loop.call_soon_threadsafe(queue.put_nowait, ("done", None))
+
+    loop.run_in_executor(None, run_claude)
+    count = 0
+    while True:
+        kind, payload = await queue.get()
+        if kind == "done":
+            break
+        if kind == "error":
+            yield _event("error", message=payload)
+            continue
+        if not isinstance(payload, dict) or not payload.get("title"):
+            continue
+        n = payload.get("source_n")
+        source_url = sources[n - 1]["url"] if isinstance(n, int) and 1 <= n <= len(sources) else ""
+        apply_url = payload.get("apply_url") or ""
+        if apply_url not in urls:  # never show a link the research did not contain
+            apply_url = ""
+        count += 1
+        deps = [d for d in (payload.get("depends_on") or []) if isinstance(d, int) and 1 <= d < count]
+        prep = [str(x) for x in (payload.get("prepare") or []) if x][:6]
+        yield _event(
+            "step", n=count, title=str(payload["title"]), agency=str(payload.get("agency", "")),
+            fee=str(payload.get("fee", "")), time=str(payload.get("time", "")), action=str(payload.get("action", "")),
+            prepare=prep, apply_url=apply_url, source_url=source_url, depends_on=deps,
+        )
+    yield _event("done", steps=count)
+
+
+@app.post("/api/checklist")
+async def checklist(req: ChecklistRequest):
+    return StreamingResponse(checklist_stream(req.idea.strip()[:300]), media_type="application/x-ndjson")
+
+
+async def step_help_stream(req: StepHelpRequest) -> AsyncIterator[str]:
+    page = ""
+    # Only read official pages, so this endpoint can't be used to make Tavily fetch arbitrary URLs.
+    if req.apply_url.startswith("https://") and any(d in req.apply_url for d in OFFICIAL_DOMAINS):
+        yield _event("status", message="Reading the official page...")
+        got = await asyncio.to_thread(_extract, [req.apply_url])
+        page = (got.get(req.apply_url) or "")[:8000]
+    yield _event("status", message="Claude is writing your walkthrough...")
+    user_msg = (
+        f"Founder's idea: {req.idea}\nStep: {req.title}\nAgency: {req.agency}\nFirst action: {req.action}\n"
+        f"Prepare: {', '.join(req.prepare)}\nOfficial page: {req.apply_url or 'none'}\n\n<page>\n{page}\n</page>"
+    )
+    queue: asyncio.Queue = asyncio.Queue()
+    loop = asyncio.get_running_loop()
+
+    def run_claude():
+        try:
+            with claude.messages.stream(
+                model=MODEL, max_tokens=4000, output_config={"effort": "low"}, system=STEP_HELP_PROMPT,
+                messages=[{"role": "user", "content": user_msg}],
+            ) as stream:
+                for text in stream.text_stream:
+                    loop.call_soon_threadsafe(queue.put_nowait, ("text", text))
+        except Exception as e:
+            loop.call_soon_threadsafe(queue.put_nowait, ("error", f"Claude error: {e}"))
+        finally:
+            loop.call_soon_threadsafe(queue.put_nowait, ("done", None))
+
+    loop.run_in_executor(None, run_claude)
+    while True:
+        kind, payload = await queue.get()
+        if kind == "done":
+            break
+        yield _event("text", delta=payload) if kind == "text" else _event("error", message=payload)
+    yield _event("done")
+
+
+@app.post("/api/step-help")
+async def step_help(req: StepHelpRequest):
+    req.idea, req.title, req.action = req.idea[:300], req.title[:200], req.action[:500]
+    req.apply_url, req.prepare = req.apply_url[:500], [p[:200] for p in req.prepare[:6]]
+    return StreamingResponse(step_help_stream(req), media_type="application/x-ndjson")
 
 
 @app.get("/")
