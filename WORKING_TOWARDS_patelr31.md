@@ -12,6 +12,14 @@ The launch plan answers *what do I need to do*. A founder's next question is *wh
 5. **Find people** → search for job postings and hiring signals in the area, and typical roles and pay for this business type.
 6. **Move forward** → for the chosen address, explain how to apply and what rules apply there.
 
+## The checklist must move people forward, not just inform
+The launch checklist is a working tool, not a document. Built so far:
+- Every step has: the first concrete action, documents to have ready, the official page to do it on, and which earlier steps it depends on.
+- Tick steps off; progress bar; a "Next up" step; steps show "after step N" until their prerequisites are done. Progress is saved in the browser.
+- **Walk me through it** on any step: reads the official page (Tavily Extract) and writes exact steps, documents, common mistakes and a ready-to-paste draft (for example a business description for a form).
+- Never shown: a link or fee that the research did not contain.
+Next: connect steps to the map ("this step needs a lease: find space"), reminders and deadlines, and filling forms' text for the founder to copy.
+
 ## Step 6 in detail: location-specific "how to apply"
 - Zoning and whether this business type is allowed at that address (NYC zoning / PLUTO).
 - Certificate of Occupancy and DOB requirements for the space and any build-out.
@@ -28,6 +36,9 @@ The launch plan answers *what do I need to do*. A founder's next question is *wh
 ## Status
 | Piece | State |
 |---|---|
+| Three paths (Get started / Find customers & a location / Know the rules) | working locally, our own implementation of the idea |
+| Actionable checklist: progress, next-up, blocked steps, walkthrough per step | working locally |
+| Rules guide with "what changed in the last 12 months" | working locally (Tavily `time_range=year`) |
 | Competitor map (Tavily + Claude + OpenStreetMap geocoding) | working on branch `map-view` |
 | Customer hubs on map | partly working, needs prompt and query tuning |
 | Location panel (click a marker or list item to open it) | working locally, panel has Space / People / How to apply tabs |
@@ -36,6 +47,7 @@ The launch plan answers *what do I need to do*. A founder's next question is *wh
 | Location-specific apply and regulations | not started |
 
 ## How this fits with Meg's work
+Decision (Dec 12): we take Meg's **ideas**, not her code. We reimplement them our own way instead of merging her files.
 Meg's fork ([built-by-meg/ClaudeBuildDayNYC](https://github.com/built-by-meg/ClaudeBuildDayNYC), her doc: [WORKING_TOWARDS.md](https://github.com/built-by-meg/ClaudeBuildDayNYC/blob/main/WORKING_TOWARDS.md)) turns the homepage into three paths: getting started, finding customers, and local regulations (with recent changes). Her work is the **front door and the text guides**. Mine is the **map and the location-specific steps**.
 - Her "finding customers" path is a written plan; my map shows the same idea on a map. They can sit side by side: the map as a tab or panel inside her customers path.
 - Her regulations path (rules changed in the last 12 months) can feed my "How to apply" tab, so a chosen address gets both location rules and recent changes.
@@ -46,6 +58,7 @@ Meg's fork ([built-by-meg/ClaudeBuildDayNYC](https://github.com/built-by-meg/Cla
   - Known weakness: some sources are Facebook or Instagram posts, which are less reliable than broker sites. Next: prefer broker and listing sites, and show the source type.
   - Code lives on local branch `map-view`; not pushed to the fork yet.
 
+- **2026-12-12** Three paths and actionable checklist built (branch `three-paths`, local). Tested: bakery in Astoria gave 14 checklist steps with dependencies; the walkthrough for the NYS sales tax step read the official DTF-17 instructions; the rules guide returned without errors. Not yet checked in a browser by a person.
 - **2026-12-12** Made a local copy of Meg's fork to read it. Nothing of hers has been merged yet.
 
 ## Open questions
