@@ -92,6 +92,10 @@
   #findspace:disabled { opacity:.5; cursor:wait; }
   .listing { border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin:8px 0; font-size:14px; }
   .listing small { display:block; color:var(--muted); }
+  #helpcard { display:none; margin-top:16px; border-top:2px solid var(--accent); padding-top:14px; }
+  #helpcard h3 { margin:0 0 6px; }
+  .res { border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin:8px 0; font-size:14px; }
+  .res small { display:block; color:var(--muted); }
   @media (max-width: 800px) { main { grid-template-columns:1fr; } #mapbody { grid-template-columns:1fr; } }
 </style>
 </head>
@@ -148,6 +152,11 @@
       <div id="spacesummary"></div>
       <div id="listings"></div>
     </div>
+    <div id="helpcard">
+      <h3>Free help for founders like you</h3>
+      <div id="helpstatus" class="legend"></div>
+      <div id="helplist"></div>
+    </div>
   </section>
 
   <div id="plan" class="card"></div>
@@ -162,7 +171,7 @@ const cite = (text, srcs) => text.replace(/\[(\d+)\](?!\()/g, (m, n) => srcs[n-1
 
 /* ---------- paths ---------- */
 const PATHS = {
-  start: { go: "Build my checklist", intro: "Tell us what you want to open and where. You get an ordered checklist you can work through: tick steps off, see what's blocked, and ask for a walkthrough of any step." },
+  start: { go: "Build my checklist", intro: "Tell us what you want to open and where. You get an ordered checklist to work through, plus a map of competitors and customers, space for rent, and free help." },
   customers: { go: "Map my market", intro: "See competitors and where your customers are. Click a place to look for space to rent near it." },
   rules: { go: "Show the rules", intro: "The rules that apply to your business, what changed in the last 12 months, and what's coming." },
 };
@@ -177,7 +186,7 @@ function choosePath(p) {
   $("checklist").style.display = "none"; $("mapcard").style.display = "none";
   $("plan").innerHTML = ""; $("sources").innerHTML = ""; $("status").textContent = "";
   if (p === "start" && lastChecklist) renderChecklist();
-  if (p === "customers" && map) { $("mapcard").style.display = "block"; map.invalidateSize(); }
+  if ((p === "customers" || p === "start") && map) { $("mapcard").style.display = "block"; map.invalidateSize(); }
   $("idea").focus();
 }
 document.querySelectorAll(".tabs-top button").forEach(b => b.onclick = () => choosePath(b.dataset.path));
@@ -323,7 +332,7 @@ $("findspace").onclick = findSpace;
 async function runMap(idea) {
   $("mapcard").style.display = "block";
   $("mapstatus").textContent = "Starting..."; $("mapsummary").innerHTML = ""; $("places").innerHTML = "";
-  markers = []; $("locpanel").style.display = "none"; currentPlace = null;
+  markers = []; $("locpanel").style.display = "none"; currentPlace = null; $("helpcard").style.display = "none";
   let srcs = [];
   try {
     await ndjson("/api/map", { idea }, (ev) => {
@@ -334,7 +343,7 @@ async function runMap(idea) {
         if (layer) layer.remove();
         layer = L.layerGroup().addTo(map);
         map.setView([ev.lat, ev.lon], 14); map.invalidateSize();
-        mapArea = ev.label;
+        mapArea = ev.label; runHelp(idea);
         L.circleMarker([ev.lat, ev.lon], { radius: 9, color: "#111", weight: 2, fillColor: "#f5a623", fillOpacity: 1 }).addTo(layer)
           .bindPopup("<b>" + esc(ev.label) + "</b>").on("click", () => openLocation({ name: ev.label, address: "" }));
       }
@@ -358,6 +367,22 @@ async function runMap(idea) {
   } catch (err) { $("mapstatus").textContent = "Map error: " + err; }
 }
 
+async function runHelp(idea) {
+  $("helpcard").style.display = "block"; $("helplist").innerHTML = ""; $("helpstatus").textContent = "Looking for free help...";
+  try {
+    await ndjson("/api/help", { idea, neighborhood: mapArea }, (ev) => {
+      if (ev.type === "status") $("helpstatus").textContent = ev.message;
+      if (ev.type === "resource") {
+        const d = document.createElement("div"); d.className = "res";
+        const t = safeUrl(ev.url) ? `<a href="${esc(safeUrl(ev.url))}" target="_blank" rel="noopener">${esc(ev.name)}</a>` : esc(ev.name);
+        d.innerHTML = `<b>${t}</b>${ev.cost ? ` <span class="tag">${esc(ev.cost)}</span>` : ""}<br>${esc(ev.what)}${ev.how ? `<small><b>How to get it:</b> ${esc(ev.how)}</small>` : ""}`;
+        $("helplist").appendChild(d);
+      }
+      if (ev.type === "done") $("helpstatus").textContent = ev.resources ? "Confirm hours and eligibility with each program." : "No programs found. Try NYC Business Solutions at nyc.gov/sbs.";
+    });
+  } catch (err) { $("helpstatus").textContent = "Error: " + err; }
+}
+
 /* ---------- submit ---------- */
 $("f").onsubmit = async (e) => {
   e.preventDefault();
@@ -365,7 +390,7 @@ $("f").onsubmit = async (e) => {
   if (!idea) return;
   $("go").disabled = true; $("plan").innerHTML = ""; $("sources").innerHTML = ""; $("status").textContent = "";
   try {
-    if (path === "start") await runChecklist(idea);
+    if (path === "start") await Promise.all([runChecklist(idea), runMap(idea)]);
     else if (path === "customers") await runMap(idea);
     else await runRules(idea);
   } catch (err) { $("status").textContent = "Error: " + err; }

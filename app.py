@@ -582,6 +582,70 @@ async def step_help(req: StepHelpRequest):
     return StreamingResponse(step_help_stream(req), media_type="application/x-ndjson")
 
 
+# ---------------------------------------------------------------------------
+# Free help resources
+# ---------------------------------------------------------------------------
+
+HELP_PROMPT = """You help an NYC founder find FREE or low-cost help. From the research, extract real programs and
+organizations: NYC Small Business Services, NYC Business Solutions centers, SCORE and SBA counseling, legal clinics,
+neighborhood business associations and similar.
+
+Return ONLY JSON, no prose:
+{"resources": [{"name": "...", "what": "one sentence on what they help with",
+                "how": "how to get that help: call, book online, walk in, or apply (only if the source says how)",
+                "cost": "free, low-cost or unknown", "source_n": <number of the source>}]}
+
+Rules: only include programs named in the sources. Never invent phone numbers, addresses or prices. At most 8."""
+
+
+class HelpRequest(BaseModel):
+    idea: str
+    neighborhood: str = ""
+
+
+async def help_stream(req: HelpRequest) -> AsyncIterator[str]:
+    area = req.neighborhood or "New York City"
+    yield _event("status", message="Looking for free help...")
+    queries = [
+        (f"NYC Small Business Services free help starting a business {req.idea}", True),
+        (f"NYC Business Solutions center free services {area}", True),
+        (f"free small business counseling mentoring SCORE SBA {area} NYC", False),
+        (f"free legal help small business owners NYC {req.idea}", False),
+    ]
+    results_lists = await asyncio.gather(*[asyncio.to_thread(_search, q, o, 5) for q, o in queries])
+    sources, seen = [], set()
+    for results in results_lists:
+        for r in results:
+            if r["url"] not in seen:
+                seen.add(r["url"])
+                sources.append({"title": r.get("title", r["url"]), "url": r["url"], "content": r.get("content", "")})
+    sources = sources[:14]
+    research = "\n\n".join(
+        f"[{i + 1}] {s['title']}\nURL: {s['url']}\n{s['content'][:1200]}" for i, s in enumerate(sources)
+    )
+    data = await asyncio.to_thread(
+        _claude_json, HELP_PROMPT, f"Founder's idea: {req.idea}\nArea: {area}\n\n<research>\n{research}\n</research>", 2500
+    )
+    count = 0
+    for r in (data.get("resources") or [])[:8]:
+        if not isinstance(r, dict) or not r.get("name"):
+            continue
+        n = r.get("source_n")
+        url = sources[n - 1]["url"] if isinstance(n, int) and 1 <= n <= len(sources) else ""
+        count += 1
+        yield _event(
+            "resource", name=str(r["name"]), what=str(r.get("what", "")), how=str(r.get("how", "")),
+            cost=str(r.get("cost", "")), url=url,
+        )
+    yield _event("done", resources=count)
+
+
+@app.post("/api/help")
+async def help_resources(req: HelpRequest):
+    req.idea, req.neighborhood = req.idea[:300], req.neighborhood[:100]
+    return StreamingResponse(help_stream(req), media_type="application/x-ndjson")
+
+
 @app.get("/")
 async def index():
     return FileResponse("static/index.html")
