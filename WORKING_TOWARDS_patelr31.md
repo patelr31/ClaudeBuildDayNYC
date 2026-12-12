@@ -30,9 +30,15 @@ The launch plan answers *what do I need to do*. A founder's next question is *wh
 |---|---|
 | Competitor map (Tavily + Claude + OpenStreetMap geocoding) | working on branch `map-view` |
 | Customer hubs on map | partly working, needs prompt and query tuning |
-| Space-for-rent search | not started |
+| Location panel (click a marker or list item to open it) | working locally, panel has Space / People / How to apply tabs |
+| Space-for-rent search (`POST /api/space`) | working locally: Tavily search, Claude extracts listings with price, size and source link |
 | Job and hiring search | not started |
 | Location-specific apply and regulations | not started |
+
+## Log
+- **2026-12-12** Map view built (competitors and customer hubs). Location panel and rental search built. Test: "bakery in Astoria" returned 7 real listings with asking rents ($3,800 to $12,000 per month), each linked to its source.
+  - Known weakness: some sources are Facebook or Instagram posts, which are less reliable than broker sites. Next: prefer broker and listing sites, and show the source type.
+  - Code lives on local branch `map-view`; not pushed to the fork yet.
 
 ## Open questions
 - "Available positions": I'm reading this as **job openings in the area** (hiring and staffing). If we mean something else, change this doc.
