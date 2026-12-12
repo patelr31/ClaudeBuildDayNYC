@@ -71,6 +71,8 @@ Meg's fork ([built-by-meg/ClaudeBuildDayNYC](https://github.com/built-by-meg/Cla
 
 - **2026-12-12** **Live:** https://nyc-business-launchpad.vercel.app (Vercel, built from branch `three-paths`). Rate limited: 20 calls an hour and 60 a day per visitor, 300 a day across everyone. Live test: a food-truck checklist in Bushwick returned 13 steps in 32 seconds. Limits are counted in memory per server instance, so they are approximate; spend limits should also be set in the Anthropic and Tavily dashboards. Redeploy after changes with `vercel deploy --prod` from the repo.
 
+- **2026-12-12** Sai merged the team's features into the original repo's `main` (his UI and copilot, plus the map, space search, step walkthrough and outreach helper from this fork). The live site https://nyc-business-launchpad.vercel.app now runs that merged `main`. Live test: a food-truck plan for Astoria streamed in 26 seconds with no errors. The free-help card and the separate checklist endpoint from `three-paths` are not in the merged version.
+
 ## Open questions
 - "Available positions": I'm reading this as **job openings in the area** (hiring and staffing). If we mean something else, change this doc.
 - Rental listing sites often forbid scraping. Plan: search and cite with Tavily, link out to the listing, never copy listing content wholesale.
