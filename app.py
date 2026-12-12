@@ -236,6 +236,17 @@ def _geocode(query: str, center: tuple[float, float] | None = None) -> tuple[flo
         return None
 
 
+_geo_lock = asyncio.Lock()
+
+
+async def _geocode_limited(query: str, center: tuple[float, float] | None = None):
+    """Geocode while honoring Nominatim's 1 request/second limit across all concurrent requests."""
+    async with _geo_lock:
+        result = await asyncio.to_thread(_geocode, query, center)
+        await asyncio.sleep(1.1)
+    return result
+
+
 async def map_stream(idea: str) -> AsyncIterator[str]:
     yield _event("status", message="Locating your neighborhood...")
     parsed = await asyncio.to_thread(_claude_json, PARSE_PROMPT, idea, 200)
@@ -287,11 +298,9 @@ async def map_stream(idea: str) -> AsyncIterator[str]:
         yield _event("status", message=f"Placing {p['name']} on the map...")
         coords = None
         if p.get("address"):
-            coords = await asyncio.to_thread(_geocode, f"{p['address']}, New York", center)
-            await asyncio.sleep(1.1)  # Nominatim usage policy: max 1 request/second
+            coords = await _geocode_limited(f"{p['address']}, New York", center)
         if not coords:
-            coords = await asyncio.to_thread(_geocode, f"{p['name']}, {place}, New York", center)
-            await asyncio.sleep(1.1)
+            coords = await _geocode_limited(f"{p['name']}, {place}, New York", center)
         if not coords:
             continue
         n = p.get("source_n")
@@ -333,6 +342,8 @@ class SpaceRequest(BaseModel):
     name: str  # place the founder clicked
     address: str = ""
     neighborhood: str = ""  # e.g. "Astoria, Queens"
+    lat: float | None = None  # map center, used to put listings on the map
+    lon: float | None = None
 
 
 async def space_stream(req: SpaceRequest) -> AsyncIterator[str]:
@@ -363,6 +374,13 @@ async def space_stream(req: SpaceRequest) -> AsyncIterator[str]:
         f"Founder's idea: {req.idea}\nChosen spot: {anchor}\n\n<research>\n{research}\n</research>",
         3000,
     )
+    if not data.get("listings"):  # the extraction occasionally comes back empty; try once more
+        data = await asyncio.to_thread(
+            _claude_json,
+            SPACE_PROMPT,
+            f"Founder's idea: {req.idea}\nChosen spot: {anchor}\n\n<research>\n{research}\n</research>",
+            3000,
+        )
     yield _event(
         "space_summary",
         text=data.get("summary", ""),
@@ -375,9 +393,14 @@ async def space_stream(req: SpaceRequest) -> AsyncIterator[str]:
         n = l.get("source_n")
         url = sources[n - 1]["url"] if isinstance(n, int) and 1 <= n <= len(sources) else ""
         count += 1
+        coords = None
+        addr = str(l.get("address") or "")
+        if req.lat is not None and req.lon is not None and addr and "no street number" not in addr.lower():
+            coords = await _geocode_limited(f"{addr}, New York", (req.lat, req.lon))
         yield _event(
-            "listing", title=l["title"], address=l.get("address", ""), price=l.get("price", ""),
+            "listing", title=l["title"], address=addr, price=l.get("price", ""),
             size=l.get("size", ""), note=l.get("note", ""), url=url,
+            lat=coords[0] if coords else None, lon=coords[1] if coords else None,
         )
     yield _event("done", listings=count)
 
@@ -387,6 +410,8 @@ async def space(req: SpaceRequest):
     req.idea, req.name, req.address, req.neighborhood = (
         req.idea[:300], req.name[:200], req.address[:200], req.neighborhood[:100],
     )
+    if req.lat is not None and not (40.4 < req.lat < 41.0 and -74.3 < (req.lon or 0) < -73.6):
+        req.lat = req.lon = None  # outside NYC: don't geocode
     return StreamingResponse(space_stream(req), media_type="application/x-ndjson")
 
 

@@ -138,6 +138,7 @@
     <div id="mapsummary"></div>
     <div class="legend"><span class="dot" style="background:#d93025"></span>Competitors
       <span class="dot" style="background:#188038;margin-left:12px"></span>Where your customers are
+      <span class="dot" style="background:#1a73e8;margin-left:12px"></span>Space for rent
       <span class="dot" style="background:#f5a623;border:2px solid #111;margin-left:12px"></span>Your area</div>
     <div id="mapbody"><div id="map"></div><ul id="places"></ul></div>
     <div id="locpanel">
@@ -177,7 +178,7 @@ const PATHS = {
 };
 let path = "start";
 let lastChecklist = null; // { idea, steps: [...], done: Set(title) }
-let map, layer, markers, mapArea = "", currentPlace = null;
+let map, layer, markers, mapArea = "", mapCenter = null, currentPlace = null;
 
 function choosePath(p) {
   path = p;
@@ -295,7 +296,8 @@ async function runRules(idea) {
 }
 
 /* ---------- map + location panel ---------- */
-const COLORS = { competitor: "#d93025", customer_hub: "#188038" };
+const COLORS = { competitor: "#d93025", customer_hub: "#188038", rent: "#1a73e8" };
+let rentLayer = null;
 
 function openLocation(p) {
   currentPlace = p;
@@ -305,12 +307,14 @@ function openLocation(p) {
   $("locpanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
-async function findSpace() {
-  if (!currentPlace) return;
+async function findSpace(place) {
+  place = place || currentPlace;
+  if (!place) return;
   $("findspace").disabled = true; $("listings").innerHTML = ""; $("spacesummary").innerHTML = "";
+  if (rentLayer) rentLayer.clearLayers();
   let srcs = [];
   try {
-    await ndjson("/api/space", { idea: $("idea").value.trim(), name: currentPlace.name, address: currentPlace.address || "", neighborhood: mapArea }, (ev) => {
+    await ndjson("/api/space", { idea: $("idea").value.trim(), name: place.name, address: place.address || "", neighborhood: mapArea, lat: mapCenter?.lat, lon: mapCenter?.lon }, (ev) => {
       if (ev.type === "status") $("spacestatus").textContent = ev.message;
       if (ev.type === "space_summary") {
         srcs = ev.sources;
@@ -319,20 +323,26 @@ async function findSpace() {
       if (ev.type === "listing") {
         const d = document.createElement("div"); d.className = "listing";
         const t = safeUrl(ev.url) ? `<a href="${esc(safeUrl(ev.url))}" target="_blank" rel="noopener">${esc(ev.title)}</a>` : esc(ev.title);
-        d.innerHTML = `<b>${t}</b><small>${[ev.address, ev.price, ev.size].filter(Boolean).map(esc).join(" · ")}</small>${esc(ev.note)}`;
+        d.innerHTML = `<b>${t}</b><small>${[ev.address, ev.price, ev.size].filter(Boolean).map(esc).join(" · ")}${ev.lat ? " · 📍 on map" : ""}</small>${esc(ev.note)}`;
+        if (ev.lat && map) {
+          const link = safeUrl(ev.url) ? `<br><a href="${esc(safeUrl(ev.url))}" target="_blank" rel="noopener">listing</a>` : "";
+          const m = L.circleMarker([ev.lat, ev.lon], { radius: 8, color: "#fff", weight: 2, fillColor: COLORS.rent, fillOpacity: .95 })
+            .addTo(rentLayer).bindPopup(`<b>${esc(ev.title)}</b><br>${esc(ev.address)}<br>${esc([ev.price, ev.size].filter(Boolean).join(" · "))}${link}`);
+          d.style.cursor = "pointer"; d.onclick = () => { map.setView([ev.lat, ev.lon], 16); m.openPopup(); };
+        }
         $("listings").appendChild(d);
       }
-      if (ev.type === "done") $("spacestatus").textContent = ev.listings ? `${ev.listings} listings found. Always confirm price and availability with the listing.` : "No specific listings found. Check the sources linked above.";
+      if (ev.type === "done") $("spacestatus").textContent = ev.listings ? `${ev.listings} listings found, blue pins are on the map. Always confirm price and availability with the listing.` : "No specific listings found. Check the sources linked above.";
     });
   } catch (err) { $("spacestatus").textContent = "Error: " + err; }
   $("findspace").disabled = false;
 }
-$("findspace").onclick = findSpace;
+$("findspace").onclick = () => findSpace();
 
 async function runMap(idea) {
   $("mapcard").style.display = "block";
   $("mapstatus").textContent = "Starting..."; $("mapsummary").innerHTML = ""; $("places").innerHTML = "";
-  markers = []; $("locpanel").style.display = "none"; currentPlace = null; $("helpcard").style.display = "none";
+  markers = []; $("locpanel").style.display = "none"; currentPlace = null; $("helpcard").style.display = "none"; if (rentLayer) rentLayer.clearLayers();
   let srcs = [];
   try {
     await ndjson("/api/map", { idea }, (ev) => {
@@ -343,7 +353,11 @@ async function runMap(idea) {
         if (layer) layer.remove();
         layer = L.layerGroup().addTo(map);
         map.setView([ev.lat, ev.lon], 14); map.invalidateSize();
-        mapArea = ev.label; runHelp(idea);
+        mapArea = ev.label; mapCenter = { lat: ev.lat, lon: ev.lon }; runHelp(idea);
+        rentLayer = L.layerGroup().addTo(map);
+        currentPlace = { name: ev.label, address: "" };
+        $("locpanel").style.display = "block"; $("locname").textContent = "Space for rent in " + ev.label; $("locaddr").textContent = "Click any pin to search near it instead.";
+        findSpace(currentPlace);
         L.circleMarker([ev.lat, ev.lon], { radius: 9, color: "#111", weight: 2, fillColor: "#f5a623", fillOpacity: 1 }).addTo(layer)
           .bindPopup("<b>" + esc(ev.label) + "</b>").on("click", () => openLocation({ name: ev.label, address: "" }));
       }
