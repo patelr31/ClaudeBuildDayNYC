@@ -35,10 +35,18 @@ The launch plan answers *what do I need to do*. A founder's next question is *wh
 | Job and hiring search | not started |
 | Location-specific apply and regulations | not started |
 
+## How this fits with Meg's work
+Meg's fork ([built-by-meg/ClaudeBuildDayNYC](https://github.com/built-by-meg/ClaudeBuildDayNYC), her doc: [WORKING_TOWARDS.md](https://github.com/built-by-meg/ClaudeBuildDayNYC/blob/main/WORKING_TOWARDS.md)) turns the homepage into three paths: getting started, finding customers, and local regulations (with recent changes). Her work is the **front door and the text guides**. Mine is the **map and the location-specific steps**.
+- Her "finding customers" path is a written plan; my map shows the same idea on a map. They can sit side by side: the map as a tab or panel inside her customers path.
+- Her regulations path (rules changed in the last 12 months) can feed my "How to apply" tab, so a chosen address gets both location rules and recent changes.
+- Both of us edit `app.py` and `static/index.html`, so expect merge conflicts. Plan: merge her homepage first, then add the map and location panel on top.
+
 ## Log
 - **2026-12-12** Map view built (competitors and customer hubs). Location panel and rental search built. Test: "bakery in Astoria" returned 7 real listings with asking rents ($3,800 to $12,000 per month), each linked to its source.
   - Known weakness: some sources are Facebook or Instagram posts, which are less reliable than broker sites. Next: prefer broker and listing sites, and show the source type.
   - Code lives on local branch `map-view`; not pushed to the fork yet.
+
+- **2026-12-12** Made a local copy of Meg's fork to read it. Nothing of hers has been merged yet.
 
 ## Open questions
 - "Available positions": I'm reading this as **job openings in the area** (hiring and staffing). If we mean something else, change this doc.
