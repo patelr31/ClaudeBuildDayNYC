@@ -195,6 +195,12 @@ document.querySelectorAll(".examples a").forEach(a => a.onclick = () => { $("ide
 
 async function ndjson(url, body, onEvent) {
   const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!res.ok) {
+    let msg = "Something went wrong (" + res.status + "). Please try again.";
+    try { msg = (await res.json()).error || msg; } catch (_) {}
+    onEvent({ type: "error", message: msg });
+    return;
+  }
   const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = "";
   while (true) {
     const { value, done } = await reader.read(); if (done) break;
@@ -315,7 +321,7 @@ async function findSpace(place) {
   let srcs = [];
   try {
     await ndjson("/api/space", { idea: $("idea").value.trim(), name: place.name, address: place.address || "", neighborhood: mapArea, lat: mapCenter?.lat, lon: mapCenter?.lon }, (ev) => {
-      if (ev.type === "status") $("spacestatus").textContent = ev.message;
+      if (ev.type === "status" || ev.type === "error") $("spacestatus").textContent = ev.message;
       if (ev.type === "space_summary") {
         srcs = ev.sources;
         $("spacesummary").innerHTML = esc(ev.text).replace(/\[(\d+)\]/g, (m, n) => srcs[n-1] ? `<sup><a href="${esc(safeUrl(srcs[n-1].url))}" target="_blank" rel="noopener">[${n}]</a></sup>` : m);
@@ -330,6 +336,11 @@ async function findSpace(place) {
             .addTo(rentLayer).bindPopup(`<b>${esc(ev.title)}</b><br>${esc(ev.address)}<br>${esc([ev.price, ev.size].filter(Boolean).join(" · "))}${link}`);
           d.style.cursor = "pointer"; d.onclick = () => { map.setView([ev.lat, ev.lon], 16); m.openPopup(); };
         }
+        const row = document.createElement("div"); row.style.marginTop = "6px";
+        row.innerHTML = `<button class="btn primary">How do I get this space?</button>`;
+        const box = document.createElement("div"); box.className = "help";
+        row.firstChild.onclick = (e) => { e.stopPropagation(); outreach(ev, box, row.firstChild); };
+        d.appendChild(row); d.appendChild(box);
         $("listings").appendChild(d);
       }
       if (ev.type === "done") $("spacestatus").textContent = ev.listings ? `${ev.listings} listings found, blue pins are on the map. Always confirm price and availability with the listing.` : "No specific listings found. Check the sources linked above.";
@@ -338,6 +349,17 @@ async function findSpace(place) {
   $("findspace").disabled = false;
 }
 $("findspace").onclick = () => findSpace();
+
+async function outreach(l, box, btn) {
+  let text = ""; btn.disabled = true; box.innerHTML = "<i>Reading the listing and writing your outreach plan...</i>";
+  try {
+    await ndjson("/api/outreach", { idea: $("idea").value.trim(), title: l.title, address: l.address, price: l.price, size: l.size, url: l.url }, (ev) => {
+      if (ev.type === "text") { text += ev.delta; box.innerHTML = md(text); }
+      if (ev.type === "error") box.textContent = ev.message;
+    });
+  } catch (err) { box.textContent = "Error: " + err; }
+  btn.disabled = false;
+}
 
 async function runMap(idea) {
   $("mapcard").style.display = "block";
@@ -385,7 +407,7 @@ async function runHelp(idea) {
   $("helpcard").style.display = "block"; $("helplist").innerHTML = ""; $("helpstatus").textContent = "Looking for free help...";
   try {
     await ndjson("/api/help", { idea, neighborhood: mapArea }, (ev) => {
-      if (ev.type === "status") $("helpstatus").textContent = ev.message;
+      if (ev.type === "status" || ev.type === "error") $("helpstatus").textContent = ev.message;
       if (ev.type === "resource") {
         const d = document.createElement("div"); d.className = "res";
         const t = safeUrl(ev.url) ? `<a href="${esc(safeUrl(ev.url))}" target="_blank" rel="noopener">${esc(ev.name)}</a>` : esc(ev.name);

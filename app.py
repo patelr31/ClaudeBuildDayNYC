@@ -7,13 +7,16 @@ NYC/NYS sources and the local market -> Claude writes a cited, step-by-step laun
 import asyncio
 import json
 import os
+import time
+from collections import defaultdict, deque
+from pathlib import Path
 from typing import AsyncIterator
 
 import anthropic
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from tavily import TavilyClient
@@ -43,8 +46,49 @@ OFFICIAL_DOMAINS = [
 tavily = TavilyClient(api_key=os.environ.get("TAVILY_API_KEY", ""))
 claude = anthropic.Anthropic()  # reads ANTHROPIC_API_KEY
 
+BASE_DIR = Path(__file__).resolve().parent
 app = FastAPI(title="NYC Business Launchpad")
-app.mount("/static", StaticFiles(directory="static"), name="static")
+app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+
+# ---------------------------------------------------------------------------
+# Rate limiting (protects the API keys on a public deployment)
+# ---------------------------------------------------------------------------
+# In-memory sliding windows. On a serverless host each instance keeps its own counters, so treat these as a
+# brake, not a hard cap: also set spend limits in the Anthropic and Tavily dashboards.
+LIMIT_HOUR = int(os.getenv("RATE_LIMIT_HOURLY", "20"))  # API calls per visitor per hour
+LIMIT_DAY = int(os.getenv("RATE_LIMIT_DAILY", "60"))  # API calls per visitor per day
+LIMIT_GLOBAL_DAY = int(os.getenv("RATE_LIMIT_GLOBAL_DAILY", "300"))  # API calls across all visitors per day
+_hits: dict[str, deque] = defaultdict(deque)
+_global_hits: deque = deque()
+
+
+def _client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-vercel-forwarded-for") or request.headers.get("x-real-ip") or ""
+    return (fwd.split(",")[0].strip() or (request.client.host if request.client else "unknown"))
+
+
+@app.middleware("http")
+async def rate_limit(request: Request, call_next):
+    if request.method != "POST" or not request.url.path.startswith("/api/"):
+        return await call_next(request)
+    now = time.time()
+    while _global_hits and now - _global_hits[0] > 86400:
+        _global_hits.popleft()
+    q = _hits[_client_ip(request)]
+    while q and now - q[0] > 86400:
+        q.popleft()
+    in_hour = sum(1 for t in q if now - t <= 3600)
+    if len(_global_hits) >= LIMIT_GLOBAL_DAY:
+        msg, wait = "The demo has hit its daily limit. Please try again tomorrow.", 3600
+    elif len(q) >= LIMIT_DAY:
+        msg, wait = "You've reached today's limit for this demo. Please come back tomorrow.", 3600
+    elif in_hour >= LIMIT_HOUR:
+        msg, wait = "Too many requests this hour. Please wait a bit and try again.", 600
+    else:
+        q.append(now)
+        _global_hits.append(now)
+        return await call_next(request)
+    return JSONResponse({"error": msg}, status_code=429, headers={"Retry-After": str(wait)})
 
 
 class PlanRequest(BaseModel):
@@ -671,6 +715,89 @@ async def help_resources(req: HelpRequest):
     return StreamingResponse(help_stream(req), media_type="application/x-ndjson")
 
 
+# ---------------------------------------------------------------------------
+# "How do I get this space?" outreach helper
+# ---------------------------------------------------------------------------
+
+OUTREACH_PROMPT = """You are NYC Business Launchpad helping a first-time founder go after ONE commercial space.
+You get the listing details and, if it could be read, text from the listing page.
+
+Write short, concrete Markdown with these sections:
+## Who to contact
+Name, company, phone and email ONLY if they appear in the listing text. Otherwise say they are not on the page and list
+practical ways to find the right person: the contact or inquire button on the listing site, the broker sign in the window,
+the listing agent shown on the listing site, and looking up the building's owner in NYC property records (ACRIS, from the
+NYC Department of Finance). Say which of these applies to this listing.
+## Questions to ask before you visit
+8 to 10 questions a small-business tenant should ask: lease length and renewal options, rent and yearly increases, who pays
+property tax, common-area charges and utilities, security deposit, tenant improvement or free-rent allowance, permitted use
+for this business type, certificate of occupancy, exclusivity, and personal guarantee.
+## Message you can send
+A short, polite email or text from the founder asking for availability, a viewing and the key terms. Use [your name] and
+[your phone] as placeholders. Mention the business type and that the founder can share financials.
+## Before you sign
+Get the lease reviewed by a commercial real-estate attorney. NYC Small Business Services offers free Commercial Lease
+Assistance through SBS Connect (sbsconnect.nyc.gov); say to confirm eligibility there.
+## Next steps in order
+Visit, confirm use and certificate of occupancy, submit a letter of intent, negotiate, review the lease, and only then
+start permits that need the address.
+
+Rules: do not invent contact details, prices or lease terms. Facts about this listing come only from the listing text;
+the rest is general guidance and should read as general guidance. Do not claim to contact anyone for the founder."""
+
+
+class OutreachRequest(BaseModel):
+    idea: str
+    title: str
+    address: str = ""
+    price: str = ""
+    size: str = ""
+    url: str = ""
+
+
+async def outreach_stream(req: OutreachRequest) -> AsyncIterator[str]:
+    page = ""
+    if req.url.startswith("https://"):
+        yield _event("status", message="Reading the listing...")
+        got = await asyncio.to_thread(_extract, [req.url])
+        page = (got.get(req.url) or "")[:8000]
+    yield _event("status", message="Claude is writing your outreach plan...")
+    user_msg = (
+        f"Founder's idea: {req.idea}\nListing: {req.title}\nAddress: {req.address}\nAsking: {req.price}\n"
+        f"Size: {req.size}\nListing URL: {req.url or 'none'}\n\n<listing_page>\n{page}\n</listing_page>"
+    )
+    queue: asyncio.Queue = asyncio.Queue()
+    loop = asyncio.get_running_loop()
+
+    def run_claude():
+        try:
+            with claude.messages.stream(
+                model=MODEL, max_tokens=3500, output_config={"effort": "low"}, system=OUTREACH_PROMPT,
+                messages=[{"role": "user", "content": user_msg}],
+            ) as stream:
+                for text in stream.text_stream:
+                    loop.call_soon_threadsafe(queue.put_nowait, ("text", text))
+        except Exception as e:
+            loop.call_soon_threadsafe(queue.put_nowait, ("error", f"Claude error: {e}"))
+        finally:
+            loop.call_soon_threadsafe(queue.put_nowait, ("done", None))
+
+    loop.run_in_executor(None, run_claude)
+    while True:
+        kind, payload = await queue.get()
+        if kind == "done":
+            break
+        yield _event("text", delta=payload) if kind == "text" else _event("error", message=payload)
+    yield _event("done")
+
+
+@app.post("/api/outreach")
+async def outreach(req: OutreachRequest):
+    req.idea, req.title, req.address = req.idea[:300], req.title[:200], req.address[:200]
+    req.price, req.size, req.url = req.price[:100], req.size[:100], req.url[:500]
+    return StreamingResponse(outreach_stream(req), media_type="application/x-ndjson")
+
+
 @app.get("/")
 async def index():
-    return FileResponse("static/index.html")
+    return FileResponse(BASE_DIR / "static" / "index.html")

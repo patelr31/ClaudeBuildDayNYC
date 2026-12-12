@@ -8,6 +8,7 @@ Branch `three-paths` adds four features on top of the original app. Each is a se
 | Step walkthrough ("Walk me through it": reads the official page via Tavily Extract) | `POST /api/step-help` streams markdown `text` | `walkthrough` |
 | Market map: competitors and customer hubs, geocoded with OpenStreetMap Nominatim | `POST /api/map` streams `center`, `summary`, `place`, `done` | `runMap` |
 | Location panel: space for rent near a clicked place | `POST /api/space` streams `space_summary`, `listing`, `done` | `openLocation`, `findSpace` |
+| "How do I get this space?": who to contact, questions to ask, a message to send, lease advice | `POST /api/outreach` streams markdown `text` | `outreach` |
 | Free help programs | `POST /api/help` streams `resource`, `done` | `runHelp` |
 | Rules guide, including changes in the last 12 months | `POST /api/plan` with `{"path": "rules"}` | `runRules` |
 
@@ -20,8 +21,12 @@ Branch `three-paths` adds four features on top of the original app. Each is a se
 - `requirements.txt` adds `httpx`.
 - The checklist only shows an official link if that URL appeared in the research.
 
+## Rate limiting
+`app.py` has a middleware that limits `POST /api/*` per visitor (default 20 an hour, 60 a day) and across all visitors (300 a day). Override with `RATE_LIMIT_HOURLY`, `RATE_LIMIT_DAILY`, `RATE_LIMIT_GLOBAL_DAILY`. Counters live in memory, so on a serverless host each instance counts separately: treat it as a brake and also set spend limits in the Anthropic and Tavily dashboards. The page shows the limit message instead of failing silently.
+
 ## Known gaps
 - Customer hubs on the map often come back empty.
+- Outreach advice only knows contact details that appear on the listing page. Social posts and search-result pages usually give none.
 - Rental results include some social-media posts.
 - "People & hiring" and "How to apply" tabs in the location panel are placeholders.
 - Fees and form names come from search results and have not been checked against the agency pages.
