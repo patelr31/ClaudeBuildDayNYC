@@ -42,6 +42,8 @@ Next: connect steps to the map ("this step needs a lease: find space"), reminder
 | Competitor map (Tavily + Claude + OpenStreetMap geocoding) | working on branch `map-view` |
 | Customer hubs on map | partly working, needs prompt and query tuning |
 | Location panel (click a marker or list item to open it) | working locally, panel has Space / People / How to apply tabs |
+| Outreach helper per listing (`POST /api/outreach`) | working locally |
+| API rate limiting | working locally |
 | Space-for-rent search (`POST /api/space`) | working locally: Tavily search, Claude extracts listings with price, size and source link |
 | Job and hiring search | not started |
 | Location-specific apply and regulations | not started |
@@ -64,6 +66,8 @@ Meg's fork ([built-by-meg/ClaudeBuildDayNYC](https://github.com/built-by-meg/Cla
 - **2026-12-12** Pushed `three-paths` and `map-view` to this fork. `INTEGRATION.md` on that branch lists each endpoint and the page function that goes with it, so features can be moved into the main UI one at a time. Also added a free-help card (8 programs for a bakery in Astoria) and the map now shows on the Get started tab.
 
 - **2026-12-12** Map now finds spaces for rent on its own for the chosen area and shows them as blue pins (the address is geocoded), next to competitors and customer hubs. In a bakery-in-Astoria test, 8 listings came back and 5 had a located address; the rest show in the list only. Sai (`sainageshgowrabalaji`) is a collaborator on this fork.
+
+- **2026-12-12** Added "How do I get this space?" on every listing: who to contact (only what the listing page shows, plus ways to find the owner or broker), questions to ask, a message to send, and lease advice including NYC's free Commercial Lease Assistance. Added API rate limiting so the app can go public. Test: a bakery listing in Astoria returned a full plan; it correctly said the listing page had no contact details.
 
 ## Open questions
 - "Available positions": I'm reading this as **job openings in the area** (hiring and staffing). If we mean something else, change this doc.
