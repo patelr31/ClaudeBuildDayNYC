@@ -73,6 +73,8 @@ Meg's fork ([built-by-meg/ClaudeBuildDayNYC](https://github.com/built-by-meg/Cla
 
 - **2026-12-12** Sai merged the team's features into the original repo's `main` (his UI and copilot, plus the map, space search, step walkthrough and outreach helper from this fork). The live site https://nyc-business-launchpad.vercel.app now runs that merged `main`. Live test: a food-truck plan for Astoria streamed in 26 seconds with no errors. The free-help card and the separate checklist endpoint from `three-paths` are not in the merged version.
 
+- **2026-12-12** Deployment taken down: the Vercel project and the custom domain were removed, so the links above no longer work. Run the app locally with your own keys (see README).
+
 ## Open questions
 - "Available positions": I'm reading this as **job openings in the area** (hiring and staffing). If we mean something else, change this doc.
 - Rental listing sites often forbid scraping. Plan: search and cite with Tavily, link out to the listing, never copy listing content wholesale.
